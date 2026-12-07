@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "qa-data"
+version = "0.1.0"
+description = "Fetch and cache China A-share stock data (AkShare / Tushare)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "akshare>=1.12",
+    "pandas>=2.0",
+    "pyarrow>=14",
+]
+
+[project.optional-dependencies]
+tushare = ["tushare>=1.4"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+qa-data = "qa_data.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/qa_data"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
