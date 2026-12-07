@@ -38,10 +38,10 @@ def normalize_symbol(symbol: str) -> str:
 def exchange_of(symbol: str) -> str:
     """Return ``SH``, ``SZ`` or ``BJ`` for a 6-digit A-share code."""
     code = normalize_symbol(symbol)
+    if code.startswith(("4", "8", "92")):
+        return "BJ"
     if code.startswith(("6", "9")):
         return "SH"
-    if code.startswith(("4", "8")):
-        return "BJ"
     return "SZ"
 
 

@@ -35,6 +35,7 @@ class AkShareSource:
         if client is None:
             import akshare as client  # noqa: PLC0415
         self._ak = client
+        self._em_failed = False
 
     def _func(self, *names: str):
         # AkShare renames functions between versions (e.g. stock_zh_a_hist -> stock_zh_a_hist_em).
@@ -55,11 +56,14 @@ class AkShareSource:
         adjust = validate_adjust(adjust)
         code = normalize_symbol(symbol)
         args = (to_yyyymmdd(start), to_yyyymmdd(end), "" if adjust == "none" else adjust)
-        try:
-            return self._daily_em(code, *args)
-        except Exception as exc:
-            log.warning("East Money fetch failed for %s (%s); falling back to Sina", code, exc)
-            return self._daily_sina(code, *args)
+        if not self._em_failed:
+            try:
+                return self._daily_em(code, *args)
+            except Exception as exc:
+                # Retrying East Money while rate-limited prolongs the ban, so stick with Sina.
+                self._em_failed = True
+                log.warning("East Money fetch failed (%s); using Sina for this session", exc)
+        return self._daily_sina(code, *args)
 
     def _daily_em(self, code: str, start: str, end: str, adjust: str) -> pd.DataFrame:
         fn = self._func("stock_zh_a_hist_em", "stock_zh_a_hist")
