@@ -66,6 +66,23 @@ A real sample run on 39 stocks, 2018 to 2026-12, is saved in [`reports/`](report
 > - Fund holdings come from periodic reports and are often months out of date.
 > - **This is for research and learning only. It is not investment advice. 本项目仅供研究学习，不构成任何投资建议。**
 
+## Single-stock analysis report
+
+`scripts/analyze_stock.py` writes a Chinese Markdown report and PNG charts for one stock. It needs the `report` extra: `pip install -e '.[report]'`.
+
+The report covers:
+- price overview
+- MA, MACD and RSI readings
+- a backtest of every rule on that stock, compared with buy-and-hold, including the out-of-sample check
+- the current signal of each rule
+- the funds that hold the stock
+
+```bash
+python scripts/analyze_stock.py 600519 --years 3 --out reports
+```
+
+Example: [贵州茅台 600519 分析](reports/600519_analysis.md).
+
 ## Python usage
 
 ```python
@@ -96,6 +113,7 @@ src/qa_data/
   screener.py   # apply a rule to the latest bars
   funds.py      # funds/ETFs holding the picked stocks
   universe.py   # stock sampling and price loading
+scripts/analyze_stock.py  # single-stock Chinese report + charts
   storage.py    # CSV / Parquet save & load
   cli.py        # `qa-data` command
 tests/          # offline tests (data sources are mocked)

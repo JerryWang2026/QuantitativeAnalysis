@@ -71,12 +71,16 @@ def metrics(daily: pd.Series, trade_returns: pd.Series | None = None) -> dict:
     }
 
 
-def split_date(prices: dict[str, pd.DataFrame], split: float | None) -> pd.Timestamp | None:
+def split_date(
+    prices: dict[str, pd.DataFrame], split: float | None, eval_start: pd.Timestamp | None = None
+) -> pd.Timestamp | None:
     if not split or split >= 1:
         return None
     if not 0 < split < 1:
         raise ValueError("split must be in (0, 1)")
     dates = sorted(set().union(*(pd.to_datetime(df["date"]) for df in prices.values())))
+    if eval_start is not None:
+        dates = [d for d in dates if d >= eval_start]
     return pd.Timestamp(dates[int(len(dates) * split)])
 
 
@@ -85,16 +89,21 @@ def backtest(
     strategies: Iterable[Strategy] | None = None,
     cost: float = 0.001,
     split: float | None = 0.7,
+    eval_start: str | pd.Timestamp | None = None,
 ) -> pd.DataFrame:
-    """Return one row per (strategy, period) with portfolio-level metrics."""
+    """Return one row per (strategy, period) with portfolio-level metrics.
+
+    ``eval_start`` excludes earlier bars from performance (they still warm up indicators).
+    """
     prices = {s: df for s, df in prices.items() if df is not None and len(df) > 1}
     if not prices:
         raise ValueError("No price data to backtest")
     strategies = list(strategies or STRATEGIES.values())
-    cut = split_date(prices, split)
-    periods = {"full": (None, None)}
+    lo0 = pd.Timestamp(eval_start) if eval_start is not None else None
+    cut = split_date(prices, split, lo0)
+    periods = {"full": (lo0, None)}
     if cut is not None:
-        periods = {"in_sample": (None, cut), "out_of_sample": (cut, None), **periods}
+        periods = {"in_sample": (lo0, cut), "out_of_sample": (cut, None), **periods}
 
     rows = []
     for strat in strategies:

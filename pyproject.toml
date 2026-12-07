@@ -16,6 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 tushare = ["tushare>=1.4"]
+report = ["matplotlib>=3.7"]
 dev = ["pytest>=8"]
 
 [project.scripts]

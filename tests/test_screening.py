@@ -70,6 +70,16 @@ def test_backtest_rank_and_best_excludes_baseline():
     assert best_strategy(ranked) != "buy_and_hold"
 
 
+def test_backtest_eval_start_excludes_warmup():
+    prices = {"600000": random_walk(seed=5)}
+    cut = prices["600000"]["date"].iloc[200]
+    res = backtest(prices, [STRATEGIES["macd"]], split=0.5, eval_start=cut)
+    periods = res.set_index("period")
+    assert periods.loc["full", "start"] == cut
+    assert periods.loc["in_sample", "start"] == cut
+    assert periods.loc["out_of_sample", "start"] == prices["600000"]["date"].iloc[300]
+
+
 def test_screen_picks_stocks_in_signal_and_skips_stale():
     up, down = frame(np.linspace(10, 20, 100)), frame(np.linspace(20, 10, 100))
     stale = frame(np.linspace(10, 20, 90))
