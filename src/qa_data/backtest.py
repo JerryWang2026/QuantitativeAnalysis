@@ -154,3 +154,22 @@ def best_strategy(ranked: pd.DataFrame) -> str:
     if candidates.empty:
         raise ValueError("No candidate strategies besides the baseline")
     return str(candidates.iloc[0]["strategy"])
+
+
+def equity_curves(
+    prices: dict[str, pd.DataFrame],
+    strategies: Iterable[Strategy],
+    cost: float = 0.001,
+    eval_start: str | pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    """Equal-weight portfolio equity (starting at 1) per strategy, one column each."""
+    curves = {}
+    for strat in strategies:
+        wide = pd.DataFrame({
+            sym: run_stock(df.assign(date=pd.to_datetime(df["date"])), strat, cost).returns
+            for sym, df in prices.items() if df is not None and len(df) > 1
+        }).sort_index()
+        if eval_start is not None:
+            wide = wide[wide.index >= pd.Timestamp(eval_start)]
+        curves[strat.name] = (1 + wide.mean(axis=1, skipna=True).fillna(0.0)).cumprod()
+    return pd.DataFrame(curves)

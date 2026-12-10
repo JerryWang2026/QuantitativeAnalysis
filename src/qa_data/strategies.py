@@ -53,21 +53,23 @@ def rsi_reversion(close: pd.Series, window: int, low: float, high: float) -> pd.
     return _stateful(r < low, r > high)
 
 
-def macd_rsi(close: pd.Series, rsi_window: int = 14, rsi_max: float = 70) -> pd.Series:
+def macd_rsi(close: pd.Series, rsi_window: int = 14, rsi_max: float = 70,
+             fast: int = 12, slow: int = 26, signal: int = 9) -> pd.Series:
     """MACD bullish and RSI not overbought."""
-    m = ind.macd(close)
+    m = ind.macd(close, fast, slow, signal)
     return (m["dif"] > m["dea"]) & (ind.rsi(close, rsi_window) < rsi_max)
 
 
-def ma_macd(close: pd.Series, trend: int = 60) -> pd.Series:
+def ma_macd(close: pd.Series, trend: int = 60, fast: int = 12, slow: int = 26, signal: int = 9) -> pd.Series:
     """Price above long MA (trend filter) and MACD bullish."""
-    m = ind.macd(close)
+    m = ind.macd(close, fast, slow, signal)
     return (close > ind.sma(close, trend)) & (m["dif"] > m["dea"])
 
 
-def ma_rsi_pullback(close: pd.Series, trend: int = 60, low: float = 40, high: float = 70) -> pd.Series:
+def ma_rsi_pullback(close: pd.Series, trend: int = 60, low: float = 40, high: float = 70,
+                    rsi_window: int = 14) -> pd.Series:
     """Buy RSI dips while above the long MA; exit on RSI strength or trend break."""
-    r = ind.rsi(close, 14)
+    r = ind.rsi(close, rsi_window)
     above = close > ind.sma(close, trend)
     return _stateful(above & (r < low), (r > high) | ~above)
 
@@ -104,3 +106,50 @@ def get_strategy(name: str) -> Strategy:
         return STRATEGIES[name]
     except KeyError:
         raise ValueError(f"Unknown strategy {name!r}; choose from {', '.join(STRATEGIES)}") from None
+
+
+@dataclass(frozen=True)
+class Template:
+    """A parameterised rule family; ``defaults`` lists every tunable parameter."""
+
+    label: str
+    fn: Callable[..., pd.Series] = field(repr=False)
+    defaults: dict
+    describe: Callable[[dict], str] = field(repr=False)
+
+
+TEMPLATES: dict[str, Template] = {
+    "ma_cross": Template("均线交叉", ma_cross, {"fast": 5, "slow": 20},
+                         lambda p: f"SMA{p['fast']} > SMA{p['slow']}"),
+    "macd": Template("MACD 趋势", macd_trend, {"fast": 12, "slow": 26, "signal": 9},
+                     lambda p: f"MACD({p['fast']},{p['slow']},{p['signal']}) DIF > DEA"),
+    "rsi": Template("RSI 反转", rsi_reversion, {"window": 14, "low": 30, "high": 70},
+                    lambda p: f"RSI{p['window']} < {p['low']:g} 买入, > {p['high']:g} 卖出"),
+    "macd_rsi": Template("MACD + RSI 过滤", macd_rsi,
+                         {"fast": 12, "slow": 26, "signal": 9, "rsi_window": 14, "rsi_max": 70},
+                         lambda p: f"MACD({p['fast']},{p['slow']},{p['signal']}) 多头且 RSI{p['rsi_window']} < {p['rsi_max']:g}"),
+    "ma_macd": Template("均线趋势 + MACD", ma_macd, {"trend": 60, "fast": 12, "slow": 26, "signal": 9},
+                        lambda p: f"收盘 > SMA{p['trend']} 且 MACD({p['fast']},{p['slow']},{p['signal']}) 多头"),
+    "ma_rsi_pullback": Template("均线趋势 + RSI 回调", ma_rsi_pullback,
+                                {"trend": 60, "rsi_window": 14, "low": 40, "high": 70},
+                                lambda p: f"收盘 > SMA{p['trend']} 时 RSI{p['rsi_window']} < {p['low']:g} 买入, > {p['high']:g} 或跌破均线卖出"),
+    "boll": Template("布林带回归", boll_reversion, {"window": 20, "k": 2.0},
+                     lambda p: f"跌破布林下轨({p['window']},{p['k']:g}) 买入, 回到中轨卖出"),
+}
+
+
+def make_strategy(kind: str, name: str | None = None, **params) -> Strategy:
+    """Build a rule from a template with custom parameters (unspecified ones use defaults)."""
+    if kind not in TEMPLATES:
+        raise ValueError(f"Unknown rule type {kind!r}; choose from {', '.join(TEMPLATES)}")
+    t = TEMPLATES[kind]
+    unknown = set(params) - set(t.defaults)
+    if unknown:
+        raise ValueError(f"{kind} does not accept {sorted(unknown)}; parameters: {sorted(t.defaults)}")
+    p = {**t.defaults, **params}
+    for a, b in (("fast", "slow"), ("low", "high")):
+        if a in p and b in p and p[a] >= p[b]:
+            raise ValueError(f"{a} ({p[a]}) must be smaller than {b} ({p[b]})")
+    if name is None:
+        name = kind + "_" + "_".join(f"{v:g}" if isinstance(v, float) else str(v) for v in p.values())
+    return Strategy(name, t.describe(p), t.fn, p)

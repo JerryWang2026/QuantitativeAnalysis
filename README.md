@@ -83,6 +83,28 @@ python scripts/analyze_stock.py 600519 --years 3 --out reports
 
 Example: [贵州茅台 600519 分析](reports/600519_analysis.md).
 
+## Web UI (Apple-style)
+
+A local, Apple-style web interface built with Streamlit and Plotly. All parameters can be customised.
+
+```bash
+pip install -e '.[ui]'
+qa-data ui              # opens http://localhost:8501 (bound to localhost only)
+qa-data ui --port 8600 --headless
+```
+
+The interface has five pages:
+
+- **个股分析** (single stock): candlestick, MA, MACD, RSI and Bollinger bands. Indicator periods are adjustable. Every rule is backtested on that stock and compared with buy-and-hold.
+- **规则库** (rule library): add, edit and delete screening rules. Rules are built from 7 templates: MA cross, MACD, RSI, MACD+RSI, MA+MACD, MA pullback with RSI, and Bollinger. Parameters are validated, for example fast < slow.
+- **策略回测** (backtest): choose the stock universe (a custom list of codes, or a random sample of N stocks with a seed), the in-sample / out-of-sample split and the ranking metric. The page shows the ranking table, equity curves and a CSV download.
+- **每日选股** (daily screen): screen the universe with the chosen rule (by default the backtest winner) and see "new signal" flags.
+- **相关基金** (funds): funds that hold the selected stocks.
+
+The sidebar sets the data source, price adjustment, date range and trading cost.
+
+For offline self-testing, pick the **`demo`** data source. It generates deterministic simulated prices and needs no network. Fund lookup always uses AkShare and needs network access.
+
 ## Python usage
 
 ```python
@@ -105,17 +127,18 @@ picks = screen(prices, get_strategy(best_strategy(ranked)))
 
 ```
 src/qa_data/
-  sources/      # DataSource protocol + AkShare / Tushare implementations
+  sources/      # DataSource protocol + AkShare / Tushare / offline demo
   fetcher.py    # fetch_daily / fetch_stock_list with caching
   indicators.py # SMA / EMA / MACD / RSI / Bollinger
-  strategies.py # candidate screening rules
+  strategies.py # candidate screening rules + parameterised templates
   backtest.py   # vectorised backtest, metrics, in/out-of-sample ranking
   screener.py   # apply a rule to the latest bars
   funds.py      # funds/ETFs holding the picked stocks
   universe.py   # stock sampling and price loading
-scripts/analyze_stock.py  # single-stock Chinese report + charts
   storage.py    # CSV / Parquet save & load
   cli.py        # `qa-data` command
+  app.py        # Apple-style Streamlit web UI (`qa-data ui`)
+scripts/analyze_stock.py  # single-stock Chinese report + charts
 tests/          # offline tests (data sources are mocked)
 ```
 

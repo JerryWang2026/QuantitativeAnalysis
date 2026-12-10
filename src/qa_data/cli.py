@@ -81,7 +81,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_f.add_argument("--top", type=int, default=10)
     p_f.add_argument("--output", help="Optional CSV path")
     p_f.add_argument("-v", "--verbose", action="store_true")
+    p_ui = sub.add_parser("ui", help="Open the web UI (needs: pip install -e '.[ui]')")
+    p_ui.add_argument("--port", type=int, default=8501)
+    p_ui.add_argument("--headless", action="store_true", help="Do not open a browser window")
     return parser
+
+
+def run_ui(port: int = 8501, headless: bool = False) -> int:
+    import subprocess  # noqa: PLC0415
+
+    app = Path(__file__).with_name("app.py")
+    theme = {"base": "light", "primaryColor": "#0071e3", "backgroundColor": "#f5f5f7",
+             "secondaryBackgroundColor": "#ffffff", "textColor": "#1d1d1f"}
+    cmd = [sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port), "--server.address", "localhost",
+           "--browser.gatherUsageStats", "false", "--server.headless", str(headless).lower(),
+           "--client.toolbarMode", "minimal",
+           *[f"--theme.{k}={v}" for k, v in theme.items()]]
+    return subprocess.call(cmd)
 
 
 def _default_output(prefix: str) -> Path:
@@ -167,6 +183,9 @@ def main(argv: list[str] | None = None) -> int:
             if not df.empty:
                 print(df.tail(3).to_string(index=False))
         return status
+
+    if args.command == "ui":
+        return run_ui(args.port, args.headless)
 
     if args.command == "strategies":
         for s in STRATEGIES.values():

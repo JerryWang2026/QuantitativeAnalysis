@@ -135,3 +135,22 @@ def test_cli_screen_runs_backtest_and_writes_outputs(tmp_path, monkeypatch, caps
     text = capsys.readouterr().out
     assert "Best rule" in text and "NOT investment advice" in text
     assert out.exists() and (tmp_path / "screen_funds.csv").exists()
+
+
+def test_make_strategy_custom_params_and_validation():
+    from qa_data.strategies import make_strategy
+
+    s = make_strategy("ma_cross", fast=3, slow=8)
+    assert s.name == "ma_cross_3_8" and s.params == {"fast": 3, "slow": 8}
+    with pytest.raises(ValueError):
+        make_strategy("ma_cross", fast=20, slow=5)
+    with pytest.raises(ValueError):
+        make_strategy("rsi", bogus=1)
+
+
+def test_equity_curves_baseline_matches_price():
+    from qa_data.backtest import equity_curves
+
+    df = pd.DataFrame({"date": pd.bdate_range("2024-01-01", periods=5), "close": [10, 11, 12, 11, 13.0]})
+    curves = equity_curves({"000001": df}, [STRATEGIES["buy_and_hold"]], cost=0.0)
+    assert curves["buy_and_hold"].iloc[-1] == pytest.approx(1.3)
