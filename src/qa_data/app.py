@@ -451,8 +451,8 @@ def tab_stock(cfg: dict) -> None:
         fig.update_layout(xaxis_rangeslider_visible=False)
         st.plotly_chart(style_fig(fig, 560), width="stretch")
 
-    macd_chart(view, (mf, ms, mg))
     rsi_chart(view, r1, r2, ob)
+    macd_chart(view, (mf, ms, mg))
 
     st.markdown('<div class="section-title">各规则在该股的表现</div>', unsafe_allow_html=True)
     rules = rules_state()
