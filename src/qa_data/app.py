@@ -67,6 +67,11 @@ div[data-baseweb="select"] > div {{ border-radius: 10px !important; }}
 .pill {{ display: inline-block; padding: 3px 12px; border-radius: 980px; font-size: .8rem; margin: 2px 4px 2px 0;
   background: rgba(0,113,227,0.08); color: {BLUE}; }}
 .pill.red {{ background: rgba(255,59,48,0.1); color: {RED}; }} .pill.green {{ background: rgba(52,199,89,0.12); color: #248a3d; }}
+.chart-head {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 4px; }}
+.chart-title {{ font-size: 1.15rem; font-weight: 600; letter-spacing: -0.01em; margin-right: 8px; }}
+.chip {{ padding: 3px 12px; border-radius: 980px; font-size: .82rem; background: rgba(142,142,147,0.12); color: #3a3a3c; }}
+.chip b {{ font-weight: 500; color: #6e6e73; margin-right: 4px; }}
+.chip.up {{ background: rgba(255,59,48,0.1); color: {RED}; }} .chip.down {{ background: rgba(52,199,89,0.12); color: #248a3d; }}
 .pill.gray {{ background: rgba(142,142,147,0.14); color: #6e6e73; }}
 .note {{ color: #86868b; font-size: .82rem; line-height: 1.5; }}
 .section-title {{ font-size: 1.35rem; font-weight: 600; letter-spacing: -0.015em; margin: 1.2rem 0 .4rem; }}
@@ -293,6 +298,61 @@ def resolve_stock_input(text: str, source: str, slot) -> str | None:
     return choice.split()[0]
 
 
+def chart_header(title: str, stats: list[tuple[str, str, str]]) -> None:
+    """Chart title plus a row of small value chips: (label, value, tone)."""
+    chips = "".join(f'<span class="chip {tone}"><b>{label}</b> {value}</span>' for label, value, tone in stats)
+    st.markdown(f'<div class="chart-head"><span class="chart-title">{title}</span>{chips}</div>',
+                unsafe_allow_html=True)
+
+
+def macd_chart(view: pd.DataFrame, params: tuple[int, int, int]) -> None:
+    last = view.iloc[-1]
+    hist_tone = "up" if last["hist"] >= 0 else "down"
+    with card("macd"):
+        chart_header(f"MACD({params[0]},{params[1]},{params[2]})", [
+            ("DIF", f"{last['dif']:.2f}", "neutral"), ("DEA", f"{last['dea']:.2f}", "neutral"),
+            ("柱", f"{last['hist']:+.2f}", hist_tone),
+            ("状态", "金叉多头" if last["dif"] > last["dea"] else "死叉空头", hist_tone)])
+        pos = view["hist"].where(view["hist"] >= 0)
+        neg = view["hist"].where(view["hist"] < 0)
+        fig = go.Figure()
+        fig.add_trace(go.Bar(x=view["date"], y=pos, name="红柱", marker=dict(color=RED, line_width=0),
+                             opacity=0.75, hovertemplate="%{y:.2f}"))
+        fig.add_trace(go.Bar(x=view["date"], y=neg, name="绿柱", marker=dict(color=GREEN, line_width=0),
+                             opacity=0.75, hovertemplate="%{y:.2f}"))
+        fig.add_trace(go.Scatter(x=view["date"], y=view["dif"], name="DIF",
+                                 line=dict(color=BLUE, width=2), hovertemplate="%{y:.2f}"))
+        fig.add_trace(go.Scatter(x=view["date"], y=view["dea"], name="DEA",
+                                 line=dict(color=ORANGE, width=2), hovertemplate="%{y:.2f}"))
+        fig.add_hline(y=0, line=dict(color="rgba(0,0,0,0.25)", width=1))
+        fig.update_layout(bargap=0, barmode="overlay")
+        st.plotly_chart(style_fig(fig, 420), width="stretch")
+
+
+def rsi_chart(view: pd.DataFrame, r1: int, r2: int, bands: tuple[int, int]) -> None:
+    lo, hi = bands
+    v1, v2 = view[f"RSI{r1}"].iloc[-1], view[f"RSI{r2}"].iloc[-1]
+    state = "超买" if v2 >= hi else "超卖" if v2 <= lo else "中性"
+    tone = "up" if state == "超买" else "down" if state == "超卖" else "neutral"
+    with card("rsi"):
+        chart_header("RSI", [(f"RSI{r1}", f"{v1:.1f}", "neutral"), (f"RSI{r2}", f"{v2:.1f}", tone),
+                             ("状态", state, tone), ("区间", f"{lo} 超卖 / {hi} 超买", "neutral")])
+        fig = go.Figure()
+        fig.add_hrect(y0=hi, y1=100, fillcolor=RED, opacity=0.07, line_width=0)
+        fig.add_hrect(y0=0, y1=lo, fillcolor=GREEN, opacity=0.07, line_width=0)
+        for y, color, label in ((hi, RED, f"超买 {hi}"), (lo, GREEN, f"超卖 {lo}")):
+            fig.add_hline(y=y, line=dict(color=color, width=1.2, dash="dash"), opacity=0.7,
+                          annotation_text=label, annotation_position="top left",
+                          annotation_font=dict(color=color, size=12), annotation_bgcolor="rgba(255,255,255,0.85)")
+        fig.add_hline(y=50, line=dict(color="rgba(0,0,0,0.2)", width=1, dash="dot"))
+        fig.add_trace(go.Scatter(x=view["date"], y=view[f"RSI{r1}"], name=f"RSI{r1}",
+                                 line=dict(color="rgba(142,142,147,0.75)", width=1.2), hovertemplate="%{y:.1f}"))
+        fig.add_trace(go.Scatter(x=view["date"], y=view[f"RSI{r2}"], name=f"RSI{r2}",
+                                 line=dict(color=PURPLE, width=2.2), hovertemplate="%{y:.1f}"))
+        fig.update_yaxes(range=[0, 100], tickvals=[0, lo, 50, hi, 100])
+        st.plotly_chart(style_fig(fig, 380), width="stretch")
+
+
 def tab_stock(cfg: dict) -> None:
     c1, c2 = st.columns([1, 3])
     symbol_in = c1.text_input("股票代码 / 名称 / 拼音", "600519", key="stock_symbol",
@@ -391,24 +451,8 @@ def tab_stock(cfg: dict) -> None:
         fig.update_layout(xaxis_rangeslider_visible=False)
         st.plotly_chart(style_fig(fig, 560), width="stretch")
 
-    c1, c2 = st.columns(2)
-    with c1, card("macd"):
-        fig = go.Figure()
-        fig.add_trace(go.Bar(x=view["date"], y=view["hist"], name="MACD 柱",
-                             marker_color=np.where(view["hist"] >= 0, RED, GREEN), opacity=0.7))
-        fig.add_trace(go.Scatter(x=view["date"], y=view["dif"], name="DIF", line=dict(color="#1d1d1f", width=1.3)))
-        fig.add_trace(go.Scatter(x=view["date"], y=view["dea"], name="DEA", line=dict(color=ORANGE, width=1.3)))
-        st.markdown(f"**MACD({mf},{ms},{mg})**")
-        st.plotly_chart(style_fig(fig, 300), width="stretch")
-    with c2, card("rsi"):
-        fig = go.Figure()
-        fig.add_trace(go.Scatter(x=view["date"], y=view[f"RSI{r1}"], name=f"RSI{r1}", line=dict(color=GRAY, width=1)))
-        fig.add_trace(go.Scatter(x=view["date"], y=view[f"RSI{r2}"], name=f"RSI{r2}", line=dict(color=PURPLE, width=1.6)))
-        fig.add_hrect(y0=ob[1], y1=100, fillcolor=RED, opacity=0.06, line_width=0)
-        fig.add_hrect(y0=0, y1=ob[0], fillcolor=GREEN, opacity=0.06, line_width=0)
-        fig.update_yaxes(range=[0, 100])
-        st.markdown(f"**RSI**　<span class='note'>{ob[0]} 超卖 / {ob[1]} 超买</span>", unsafe_allow_html=True)
-        st.plotly_chart(style_fig(fig, 300), width="stretch")
+    macd_chart(view, (mf, ms, mg))
+    rsi_chart(view, r1, r2, ob)
 
     st.markdown('<div class="section-title">各规则在该股的表现</div>', unsafe_allow_html=True)
     rules = rules_state()
