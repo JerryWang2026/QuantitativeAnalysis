@@ -35,6 +35,32 @@ TUSHARE_TOKEN=xxx qa-data daily 000001 --source tushare
 
 The output directory defaults to `./data`. Change it with `--data-dir` or the `QA_DATA_DIR` environment variable. If a file for the same symbol, date range and adjustment already exists, it is reused instead of being fetched again.
 
+## Fuzzy stock search
+
+Look up a stock by code, full or partial Chinese name, full pinyin or pinyin initials. Full-width characters, spaces and `sh`/`.SH` prefixes and suffixes are ignored. The stock list is cached locally on the first lookup.
+
+```bash
+qa-data search 茅台        # also: 贵州茅台, 600519, sh600519, gzmt, guizhoumaotai
+qa-data search 平安        # several matches -> lists candidates (平安银行, 中国平安, ...)
+qa-data search gzmt --days 20
+```
+
+When there is one clear match, `search` prints:
+- the latest quote: close, daily change, open, high and low
+- 5/20/60-day returns and the 52-week range
+- MA5/20/60, RSI6/14 and MACD (DIF, DEA, histogram)
+- the last `--days` daily bars
+
+`daily`, `funds`, `backtest` and `screen` also accept names, e.g. `qa-data daily 茅台 宁德时代`. An ambiguous name exits with code 2 and lists the candidates.
+
+In Python:
+
+```python
+from qa_data.search import lookup, resolve_symbol
+resolve_symbol("茅台", fetch_stock_list())   # '600519'
+res = lookup("gzmt")                          # candidates, symbol, bars, snapshot
+```
+
 ## Technical-indicator screener and backtests
 
 The indicators are MA, EMA, MACD, RSI and Bollinger Bands. The workflow is:
@@ -95,7 +121,7 @@ qa-data ui --port 8600 --headless
 
 The interface has five pages:
 
-- **个股分析** (single stock): candlestick, MA, MACD, RSI and Bollinger bands. Indicator periods are adjustable. Every rule is backtested on that stock and compared with buy-and-hold.
+- **个股分析** (single stock): type a code, name or pinyin (e.g. 茅台 or gzmt); several matches show a picker. The page draws a candlestick, MA, MACD, RSI and Bollinger bands. Indicator periods are adjustable. Every rule is backtested on that stock and compared with buy-and-hold.
 - **规则库** (rule library): add, edit and delete screening rules. Rules are built from 7 templates: MA cross, MACD, RSI, MACD+RSI, MA+MACD, MA pullback with RSI, and Bollinger. Parameters are validated, for example fast < slow.
 - **策略回测** (backtest): choose the stock universe (a custom list of codes, or a random sample of N stocks with a seed), the in-sample / out-of-sample split and the ranking metric. The page shows the ranking table, equity curves and a CSV download.
 - **每日选股** (daily screen): screen the universe with the chosen rule (by default the backtest winner) and see "new signal" flags.
@@ -133,6 +159,7 @@ src/qa_data/
   strategies.py # candidate screening rules + parameterised templates
   backtest.py   # vectorised backtest, metrics, in/out-of-sample ranking
   screener.py   # apply a rule to the latest bars
+  search.py     # fuzzy lookup by code / name / pinyin + latest snapshot
   funds.py      # funds/ETFs holding the picked stocks
   universe.py   # stock sampling and price loading
   storage.py    # CSV / Parquet save & load

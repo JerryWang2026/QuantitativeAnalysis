@@ -49,3 +49,15 @@ def test_add_custom_rule(app):
     _button(app, "add_rule").click().run()
     assert not app.exception
     assert app.session_state.rules[-1]["name"] == "rsi_14_25_70"
+
+
+def test_stock_tab_fuzzy_search(app):
+    app.text_input(key="stock_symbol").input("茅台").run()
+    assert not app.exception
+    assert any("贵州茅台" in m.value for m in app.markdown)
+    app.text_input(key="stock_symbol").input("平安").run()
+    assert not app.exception
+    pick = app.selectbox(key="stock_pick_平安")
+    assert len(pick.options) == 2
+    pick.set_value(pick.options[1]).run()
+    assert not app.exception

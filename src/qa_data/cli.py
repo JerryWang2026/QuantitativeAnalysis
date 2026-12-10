@@ -12,6 +12,7 @@ from qa_data.backtest import METRICS, backtest, best_strategy, rank
 from qa_data.fetcher import fetch_daily, fetch_stock_list
 from qa_data.funds import recommend_funds
 from qa_data.screener import screen
+from qa_data.search import AmbiguousSymbol, SymbolNotFound, lookup, resolve_symbols
 from qa_data.sources import ADJUST_CHOICES, SOURCES, get_source
 from qa_data.storage import FORMATS
 from qa_data.strategies import STRATEGIES, get_strategy
@@ -40,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--no-save", action="store_true", help="Do not write to disk")
 
     p_daily = sub.add_parser("daily", parents=[common], help="Fetch daily OHLCV history")
-    p_daily.add_argument("symbols", nargs="+", help="Stock codes, e.g. 000001 600519")
+    p_daily.add_argument("symbols", nargs="+", help="Stock codes or names, e.g. 000001 600519 茅台")
     p_daily.add_argument("--start", default="2015-01-01")
     p_daily.add_argument("--end", default=None, help="Default: today")
     p_daily.add_argument("--adjust", choices=ADJUST_CHOICES, default="qfq")
@@ -50,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("strategies", help="List candidate screening rules")
 
     universe = argparse.ArgumentParser(add_help=False, parents=[common])
-    universe.add_argument("symbols", nargs="*", help="Stock codes (or use --sample)")
+    universe.add_argument("symbols", nargs="*", help="Stock codes or names (or use --sample)")
     universe.add_argument("--sample", type=int, help="Randomly sample N SH/SZ non-ST stocks")
     universe.add_argument("--seed", type=int, default=42)
     universe.add_argument("--start", default="2018-01-01")
@@ -77,10 +78,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_sc.add_argument("--output", help="CSV path (default: results/screen_<today>.csv)")
 
     p_f = sub.add_parser("funds", help="Recommend funds that hold the given stocks")
-    p_f.add_argument("symbols", nargs="+")
+    p_f.add_argument("symbols", nargs="+", help="Stock codes or names")
     p_f.add_argument("--top", type=int, default=10)
     p_f.add_argument("--output", help="Optional CSV path")
     p_f.add_argument("-v", "--verbose", action="store_true")
+    p_s = sub.add_parser("search", parents=[common],
+                         help="Fuzzy-find a stock by code, name or pinyin and show its latest data")
+    p_s.add_argument("query", nargs="+", help="e.g. 茅台, 贵州茅台, 600519, gzmt")
+    p_s.add_argument("--days", type=int, default=10, help="Recent daily bars to show (default 10)")
+    p_s.add_argument("--limit", type=int, default=10, help="Max candidates to list")
+    p_s.add_argument("--adjust", choices=ADJUST_CHOICES, default="qfq")
+
     p_ui = sub.add_parser("ui", help="Open the web UI (needs: pip install -e '.[ui]')")
     p_ui.add_argument("--port", type=int, default=8501)
     p_ui.add_argument("--headless", action="store_true", help="Do not open a browser window")
@@ -118,6 +126,8 @@ def _print(df: pd.DataFrame, cols: list[str] | None = None) -> None:
 
 def _load(args):
     src = get_source(args.source)
+    if args.symbols:
+        args.symbols = resolve_symbols(args.symbols, src, args.data_dir)
     symbols, names = resolve_universe(args.symbols, args.sample, args.seed, src, args.data_dir)
     print(f"Loading {len(symbols)} stocks {args.start} .. {args.end or 'today'} ...", file=sys.stderr)
     prices = load_prices(symbols, args.start, args.end, args.adjust, src, args.data_dir, args.refresh)
@@ -156,10 +166,64 @@ def _show_ranked(ranked: pd.DataFrame, best: str) -> None:
         print(msg)
 
 
+def _fmt_pct(x: float) -> str:
+    return "—" if pd.isna(x) else f"{x * 100:+.2f}%"
+
+
+def _run_search(args) -> int:
+    query = " ".join(args.query)
+    res = lookup(query, source=args.source, adjust=args.adjust, data_dir=args.data_dir,
+                 limit=args.limit)
+    cands = res["candidates"]
+    if cands.empty:
+        print(f"No stock matches {query!r}")
+        return 1
+    if res["symbol"] is None:
+        print(f"{len(cands)} matches for {query!r} (refine the query or use a code):")
+        _print(cands[["symbol", "name", "match"]])
+        return 0
+    sym, name, snap, bars = res["symbol"], res["name"], res["snapshot"], res["bars"]
+    print(f"{sym} {name}")
+    if not snap:
+        print("No daily data")
+        return 1
+    print(f"  {snap['date']}  close {snap['close']:.2f}  ({_fmt_pct(snap['change_pct'])})  "
+          f"open {snap['open']:.2f}  high {snap['high']:.2f}  low {snap['low']:.2f}")
+    print(f"  returns   5d {_fmt_pct(snap['ret_5d'])}  20d {_fmt_pct(snap['ret_20d'])}  "
+          f"60d {_fmt_pct(snap['ret_60d'])}   52w range {snap['low_52w']:.2f} - {snap['high_52w']:.2f}")
+    print(f"  MA5 {snap['ma5']:.2f}  MA20 {snap['ma20']:.2f}  MA60 {snap['ma60']:.2f}   "
+          f"RSI6 {snap['rsi6']:.1f}  RSI14 {snap['rsi14']:.1f}   "
+          f"MACD DIF {snap['dif']:.2f} DEA {snap['dea']:.2f} hist {snap['macd_hist']:+.2f}")
+    if len(cands) > 1:
+        others = "、".join(f"{s} {n}" for s, n in zip(cands["symbol"][1:4], cands["name"][1:4]))
+        print(f"  (other matches: {others})")
+    if args.days > 0:
+        print()
+        bars = bars.sort_values("date")
+        bars = bars.assign(**{"chg%": bars["close"].astype(float).pct_change() * 100,
+                              "volume": bars["volume"].astype("int64")})
+        _print(bars.tail(args.days), ["date", "open", "high", "low", "close", "volume", "chg%"])
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO if getattr(args, "verbose", False) else logging.WARNING,
                         format="%(message)s", stream=sys.stderr)
+    try:
+        return _dispatch(args)
+    except AmbiguousSymbol as exc:
+        print(f"{exc.query!r} matches several stocks, please be more specific:", file=sys.stderr)
+        print(exc.candidates[["symbol", "name"]].to_string(index=False), file=sys.stderr)
+        return 2
+    except SymbolNotFound as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+
+def _dispatch(args) -> int:
+    if args.command == "search":
+        return _run_search(args)
 
     if args.command == "list":
         df = fetch_stock_list(source=args.source, fmt=args.format, data_dir=args.data_dir,
@@ -170,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "daily":
         status = 0
-        for symbol in args.symbols:
+        for symbol in resolve_symbols(args.symbols, args.source, args.data_dir):
             try:
                 df = fetch_daily(symbol, start=args.start, end=args.end, adjust=args.adjust,
                                  source=args.source, fmt=args.format, data_dir=args.data_dir,
@@ -193,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "funds":
-        funds = recommend_funds(args.symbols, top=args.top)
+        funds = recommend_funds(resolve_symbols(args.symbols), top=args.top)
         _print(funds) if not funds.empty else print("No fund holdings found")
         if args.output:
             print(f"Saved {_write(funds, args.output)}")

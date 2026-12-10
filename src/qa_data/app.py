@@ -16,6 +16,7 @@ from qa_data.fetcher import fetch_daily, fetch_stock_list
 from qa_data.funds import fund_holders, recommend_funds
 from qa_data.screener import screen
 from qa_data.sources import ADJUST_CHOICES, SOURCES
+from qa_data.search import pick_unique, search_stocks
 from qa_data.sources.base import normalize_symbol
 from qa_data.strategies import STRATEGIES, TEMPLATES, Strategy, make_strategy
 from qa_data.universe import sample_symbols
@@ -130,15 +131,26 @@ def load_many(symbols: list[str], cfg: dict, min_rows: int = 120) -> tuple[dict[
     return prices, failed
 
 
-def parse_symbols(text: str) -> tuple[list[str], list[str]]:
+def find_stocks(query: str, source: str, limit: int = 20) -> pd.DataFrame:
+    try:
+        stocks = load_stock_list(source)
+    except Exception:
+        return pd.DataFrame(columns=["symbol", "name", "score", "match"])
+    return search_stocks(query, stocks, limit=limit)
+
+
+def parse_symbols(text: str, source: str = "akshare") -> tuple[list[str], list[str]]:
+    """Split codes / names; names are resolved when there is one clear match."""
     good, bad = [], []
-    for tok in text.replace("，", ",").replace(",", " ").split():
+    for tok in text.replace("，", ",").replace("、", ",").replace(",", " ").split():
         try:
             code = normalize_symbol(tok)
-            if code not in good:
-                good.append(code)
         except ValueError:
+            code = pick_unique(find_stocks(tok, source))
+        if code is None:
             bad.append(tok)
+        elif code not in good:
+            good.append(code)
     return good, bad
 
 
@@ -260,9 +272,31 @@ def sidebar() -> dict:
 
 # ---------- tab: single stock ----------
 
+def resolve_stock_input(text: str, source: str, slot) -> str | None:
+    """Code -> itself; name/pinyin -> unique match, or let the user pick from candidates."""
+    if not text.strip():
+        st.info("输入股票代码、名称或拼音首字母开始分析。")
+        return None
+    try:
+        return normalize_symbol(text)
+    except ValueError:
+        pass
+    cands = find_stocks(text, source)
+    if cands.empty:
+        st.warning(f"没有找到与「{text}」匹配的股票，试试代码、全称或拼音首字母。")
+        return None
+    sym = pick_unique(cands)
+    if sym:
+        return sym
+    labels = [f"{s}  {n}" for s, n in zip(cands["symbol"], cands["name"])]
+    choice = slot.selectbox(f"找到 {len(cands)} 只匹配的股票", labels, key=f"stock_pick_{text}")
+    return choice.split()[0]
+
+
 def tab_stock(cfg: dict) -> None:
     c1, c2 = st.columns([1, 3])
-    symbol_in = c1.text_input("股票代码", "600519", key="stock_symbol", help="如 600519、000001、300750")
+    symbol_in = c1.text_input("股票代码 / 名称 / 拼音", "600519", key="stock_symbol",
+                              help="支持模糊搜索：600519、贵州茅台、茅台、gzmt、maotai")
     with c2.expander("指标参数", expanded=False):
         a, b, c = st.columns(3)
         ma_text = a.text_input("均线周期（逗号分隔）", "5, 10, 20, 60, 120, 250", key="ma_windows")
@@ -276,10 +310,8 @@ def tab_stock(cfg: dict) -> None:
         r2 = c.number_input("RSI 长周期", 2, 60, 14, key="rsi_long")
         ob = c.slider("超卖 / 超买线", 0, 100, (30, 70), key="rsi_bands")
 
-    try:
-        symbol = normalize_symbol(symbol_in)
-    except ValueError as exc:
-        st.warning(str(exc))
+    symbol = resolve_stock_input(symbol_in, cfg["source"], c1)
+    if symbol is None:
         return
     try:
         windows = sorted({int(w) for w in ma_text.replace("，", ",").split(",") if w.strip()})
@@ -479,11 +511,11 @@ def universe_inputs(key: str, cfg: dict) -> tuple[list[str], dict[str, str]] | N
     mode = st.radio("股票池", ["指定股票", "随机抽样"], horizontal=True, key=f"{key}_mode")
     names = load_names(cfg["source"])
     if mode == "指定股票":
-        text = st.text_area("股票代码（空格或逗号分隔）",
+        text = st.text_area("股票代码或名称（空格或逗号分隔）",
                             "600519 000858 600036 601318 000001 300750 002594 600900", key=f"{key}_symbols")
-        syms, bad = parse_symbols(text)
+        syms, bad = parse_symbols(text, cfg["source"])
         if bad:
-            st.warning("无法识别：" + "、".join(bad))
+            st.warning("无法识别或匹配多只股票（请写全称或代码）：" + "、".join(bad))
         return syms, names
     c1, c2 = st.columns(2)
     n = c1.number_input("抽样数量", 5, 500, 30, key=f"{key}_n")
@@ -597,7 +629,7 @@ def tab_screen(cfg: dict) -> None:
 def tab_funds() -> None:
     st.markdown('<p class="note">基金持仓来自 AkShare（东方财富季报数据），需要联网。</p>', unsafe_allow_html=True)
     with card("fund-form"):
-        text = st.text_area("股票代码", st.session_state.get("fund_symbols", "600519"), key="fund_text")
+        text = st.text_area("股票代码或名称", st.session_state.get("fund_symbols", "600519"), key="fund_text")
         c1, c2 = st.columns(2)
         top = c1.number_input("推荐数量", 1, 100, 10, key="fund_top")
         etf_only = c2.toggle("只看 ETF", False, key="fund_etf")
@@ -606,7 +638,7 @@ def tab_funds() -> None:
         return
     syms, bad = parse_symbols(text)
     if bad:
-        st.warning("无法识别：" + "、".join(bad))
+        st.warning("无法识别或匹配多只股票（请写全称或代码）：" + "、".join(bad))
     if not syms:
         return
     with st.spinner("查询基金持仓…"):
