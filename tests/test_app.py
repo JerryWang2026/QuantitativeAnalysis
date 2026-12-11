@@ -16,8 +16,8 @@ APP = str(Path(__file__).parents[1] / "src" / "qa_data" / "app.py")
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("QA_DATA_DIR", str(tmp_path))
     at = AppTest.from_file(APP, default_timeout=120)
+    at.session_state["source"] = "demo"
     at.run()
-    at.sidebar.selectbox(key="source").set_value("demo").run()
     return at
 
 
@@ -37,6 +37,8 @@ def test_backtest_and_screen(app):
     _button(app, "bt_run").click().run()
     assert not app.exception
     assert app.session_state.bt["best"] != "buy_and_hold"
+    assert any("解读" in m.value for m in app.markdown)
+    assert any("不构成任何投资建议" in c.value for c in app.caption)
     _button(app, "sc_run").click().run()
     assert not app.exception
     assert app.selectbox(key="sc_rule").value == app.session_state.bt["best"]

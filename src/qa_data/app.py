@@ -11,6 +11,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from qa_data import indicators as ind
+from qa_data.explain import DISCLAIMER as EXPLAIN_DISCLAIMER, EQUITY_GUIDE, METRIC_GUIDE, explain_strategy, interpret_backtest
 from qa_data.backtest import BASELINE, METRICS, backtest, best_strategy, equity_curves, rank
 from qa_data.fetcher import fetch_daily, fetch_stock_list
 from qa_data.funds import fund_holders, recommend_funds
@@ -571,6 +572,23 @@ def universe_inputs(key: str, cfg: dict) -> tuple[list[str], dict[str, str]] | N
         return None
 
 
+def show_explain(ranked: pd.DataFrame, best: str, n: int, strategies: list) -> None:
+    it = interpret_backtest(ranked, best, n)
+    with card("bt-explain"):
+        st.markdown("#### 💡 解读：这次回测说明了什么")
+        {"good": st.success, "mixed": st.info, "bad": st.warning}[it.tone](it.verdict)
+        st.markdown("\n".join(f"- {p}" for p in it.points))
+        if it.cautions:
+            st.markdown("**需要注意**")
+            st.markdown("\n".join(f"- ⚠️ {c}" for c in it.cautions))
+        with st.expander("📖 每条规则是什么意思"):
+            st.markdown("\n".join(f"- **{s.name}**：{explain_strategy(s)}" for s in strategies))
+        with st.expander("📊 指标怎么看（哪个高好、哪个低好）"):
+            st.markdown("| 指标 | 含义 | 怎么看 |\n|---|---|---|\n"
+                        + "\n".join(f"| {a} | {b} | {c} |" for a, b, c in METRIC_GUIDE))
+        st.caption(EXPLAIN_DISCLAIMER)
+
+
 def tab_backtest(cfg: dict) -> None:
     rules = rules_state()
     with card("bt-form"):
@@ -616,10 +634,13 @@ def tab_backtest(cfg: dict) -> None:
     kpis(k)
     if has_oos and not idx.at[best, "oos_sharpe"] > idx.at[BASELINE, "oos_sharpe"]:
         st.warning("样本内最优规则在样本外没有跑赢买入持有，可能是过拟合。")
+    show_explain(ranked, best, bt["n"], bt["strategies"])
     show_ranked(ranked, bt["strategies"])
     with card("bt-eq"):
         st.markdown("**组合净值**　<span class='note'>等权组合，起点 = 1，虚线为买入持有</span>", unsafe_allow_html=True)
-        st.plotly_chart(equity_fig(bt["curves"], bt["res"]), width="stretch")
+        st.plotly_chart(equity_fig(bt["curves"], bt["res"]), width="stretch", key="bt_equity")
+        with st.expander("📈 净值曲线怎么看"):
+            st.markdown("\n".join(f"- {t}" for t in EQUITY_GUIDE))
     st.download_button("下载回测结果 CSV", ranked.to_csv(index=False).encode("utf-8-sig"),
                        "backtest.csv", "text/csv")
 
